@@ -3180,14 +3180,13 @@ async function removeBooking(id){
 
 
 // ---- selezione multipla nel calendario: le attività selezionate entrano in un gruppo (categoria) e prendono lo stesso colore ----
-let calSel = new Set(), calSelMode = false;
+let calSel = new Set();
 function calSyncBar(){
   let bar = document.getElementById('calBar');
   if (!bar){
     bar = document.createElement('div'); bar.id = 'calBar'; bar.className = 'calbar'; document.body.appendChild(bar);
     bar.addEventListener('click', e => {
-      if (e.target.closest('[data-calmode]')){ calSelMode = !calSelMode; }
-      else if (e.target.closest('[data-calclr]')){ calSel.clear(); calSelMode = false; }
+      if (e.target.closest('[data-calclr]')){ calSel.clear(); }
       else return;
       render();
     });
@@ -3198,16 +3197,15 @@ function calSyncBar(){
       else if (v) calGroupApply(v === 'none' ? null : v);
     });
   }
-  if (view !== 'cal' || !curCal){ bar.style.display = 'none'; return; }
+  if (view !== 'cal' || !curCal || !calSel.size){ bar.style.display = 'none'; return; }
   bar.style.display = 'flex';
   const opts = categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  bar.innerHTML = `<button type="button" class="btn${calSelMode ? ' big' : ''}" data-calmode="1">☑ ${calSelMode ? 'Selezione: ON' : 'Seleziona'}</button>` +
-    (calSel.size ? `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>` : '');
+  bar.innerHTML = `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>`;
 }
 // assegna le attività selezionate a una categoria (gruppo): prendono il suo colore
 async function calGroupApply(catId){
   const ids = [...calSel].filter(id => taskById(id));
-  calSel.clear(); calSelMode = false;
+  calSel.clear();
   ids.forEach(id => { taskById(id).category = catId; });
   render();
   const res = await Promise.all(ids.map(id => dbOp(curCal, 'tasks', 'update', {id, data: {category: catId}})));
@@ -4062,7 +4060,7 @@ root.addEventListener('click', e => {
   }
   // il clic su un giorno non sposta più l'evento selezionato: lo spostamento si fa trascinando
   const task = e.target.closest('[data-task]');
-  if (task && (calSelMode || e.ctrlKey || e.metaKey || e.shiftKey)){
+  if (task && (e.ctrlKey || e.metaKey || e.shiftKey)){
     const id = task.dataset.task;
     if (taskById(id)){ calSel.has(id) ? calSel.delete(id) : calSel.add(id); }
     render(); return;
