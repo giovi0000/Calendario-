@@ -3361,7 +3361,7 @@ function chip(t, mode, withRange){
     : `<button type="button" class="x" data-act="unsched" aria-label="Togli dal calendario">↩</button>`;
   return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
-    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span>${evBtns(t)}${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
+    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span><button type="button" class="x" data-ev="edit" title="Modifica" aria-label="Modifica">✏</button>${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
 }
 function assignLanes(list){
   const ends = [];
