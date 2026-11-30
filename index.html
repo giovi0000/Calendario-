@@ -566,6 +566,9 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 .evbtns{display:flex;flex-direction:row;align-items:center;gap:2px;margin-left:0;flex:0 0 100%;justify-content:flex-end}
 .item .ct,.block .ct,.chip .ct{white-space:normal;overflow:visible;text-overflow:clip;word-break:normal;overflow-wrap:break-word;min-width:0}
 .item .ibody .ct{line-height:1.25}
+/* attività da organizzare: il testo ha lo spazio che gli serve, i simboli restano a destra */
+.chip .ct{flex:1 1 0;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:normal;overflow-wrap:break-word}
+.chip .evbtns{flex:none;flex-basis:auto;margin-left:0}
 </style>
 </head>
 <body>
