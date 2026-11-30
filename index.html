@@ -560,6 +560,12 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 .evbtns{display:inline-flex;gap:1px;margin-left:auto;flex:none;align-items:center}
 .evb{border:none;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;opacity:.7;color:inherit;line-height:1}
 .evb:hover{opacity:1}
+/* testo leggibile per intero: i simboli vanno sotto il testo, in una riga */
+.item{flex-wrap:wrap}
+.item .ibody{min-width:0;flex:1 1 0}
+.evbtns{display:flex;flex-direction:row;align-items:center;gap:2px;margin-left:0;flex:0 0 100%;justify-content:flex-end}
+.item .ct,.block .ct,.chip .ct{white-space:normal;overflow:visible;text-overflow:clip;word-break:normal;overflow-wrap:break-word;min-width:0}
+.item .ibody .ct{line-height:1.25}
 </style>
 </head>
 <body>
