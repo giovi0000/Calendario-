@@ -569,6 +569,7 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 /* attività da organizzare: il testo ha lo spazio che gli serve, i simboli restano a destra */
 .chip .ct{flex:1 1 0;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:normal;overflow-wrap:break-word}
 .chip .evbtns{flex:none;flex-basis:auto;margin-left:0}
+.chipedit{font-size:11px;padding:1px 6px;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -3361,7 +3362,7 @@ function chip(t, mode, withRange){
     : `<button type="button" class="x" data-act="unsched" aria-label="Togli dal calendario">↩</button>`;
   return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
-    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span><button type="button" class="x" data-ev="edit" title="Modifica" aria-label="Modifica">✏</button>${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
+    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span><button type="button" class="x chipedit" data-ev="edit" title="Modifica" aria-label="Modifica">Modifica</button>${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
 }
 function assignLanes(list){
   const ends = [];
