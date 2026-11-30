@@ -547,6 +547,13 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
   .fzmcolor{width:36px;height:36px;padding:0;border:none;background:none;cursor:pointer}
   .fzmbar{height:8px;border-radius:4px}
   .fzmvtext{font-size:20px;font-weight:700;overflow-wrap:anywhere;text-align:center;padding:8px 0}
+.bkwrap{position:relative;display:inline-block;vertical-align:middle}
+.bkicon{border:none;background:transparent;cursor:pointer;font-size:12px;padding:0 3px;color:inherit}
+.bkpop{display:none;position:fixed;z-index:60;min-width:200px;max-width:260px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.18);text-align:left;font-size:12px;font-weight:normal}
+.bkwrap.open .bkpop,.bkwrap.pin .bkpop{display:block}
+.bkpop ul{margin:4px 0 0;padding-left:0;list-style:none}
+.bkpop li{margin:3px 0}
+.bkdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -2937,7 +2944,19 @@ async function loadAll(){
   render();
 }
 const catById = id => categories.find(c => c.id === id);
-const colorOf = t => { if (t.kind === 'booking') return null; const c = t.category ? catById(t.category) : null; return c ? c.color : null; };
+const CAL_COLS = ['#e07a1f','#2f6fd6','#2e9d5b','#8a4fd6','#c62828','#00897b','#d9557f','#f2b705','#6d4c41','#3949ab'];
+// ogni attività senza categoria prende un colore diverso dalle altre, in ordine di inserimento
+function calColor(t){
+  const c = t.category ? catById(t.category) : null; if (c) return c.color;
+  const list = tasks.filter(x => x.day && x.kind !== 'booking' && !x.category).sort((a,b) => (a.createdAt||0)-(b.createdAt||0));
+  const i = list.findIndex(x => x.id === t.id);
+  return CAL_COLS[(i < 0 ? list.length : i) % CAL_COLS.length];
+}
+// le prenotazioni seguono il colore del protocollo a cui sono collegate
+const colorOf = t => {
+  if (t.kind === 'booking'){ const p = t.link ? taskById(t.link) : null; return p ? calColor(p) : null; }
+  return calColor(t);
+};
 const taskById = id => tasks.find(x => x.id === id);
 
 async function saveChange(id, patch){
@@ -3247,7 +3266,14 @@ function topHTML(){
 }
 
 // ---- rendering: calendario ----
-const tasksFor = key => tasks.filter(t => t.day === key);
+const tasksFor = key => tasks.filter(t => t.day === key && t.kind !== 'booking');
+// icona sul giorno: al passaggio del mouse (o tocco) mostra l'elenco delle prenotazioni
+function bkBadge(key){
+  const list = tasks.filter(t => t.day === key && t.kind === 'booking');
+  if (!list.length) return '';
+  const rows = list.map(t => { const col = colorOf(t); return `<li>${col ? `<span class="bkdot" style="background:${col}"></span>` : ''}${esc(t.title)}</li>`; }).join('');
+  return `<span class="bkwrap"><button type="button" class="bkicon" aria-label="${list.length} prenotazioni" title="${list.length} prenotazioni">📌 ${list.length}</button><span class="bkpop"><b>Prenotazioni</b><ul>${rows}</ul></span></span>`;
+}
 const byStart = (a,b) => (parseSlot(a.slot)?.from ?? 0) - (parseSlot(b.slot)?.from ?? 0);
 const byTime = (a,b) => (a.done?1:0)-(b.done?1:0) || (a.createdAt||0)-(b.createdAt||0);
 
@@ -3330,7 +3356,7 @@ function renderWeek(){
     h += `<div class="dcol">
       <div class="dayhead ${key===today?'is-today':''}">
         <span class="dname"><span>${WD[(d.getDay()+6)%7]}</span><strong>${d.getDate()}</strong></span>
-        <button type="button" class="dtog" data-toggle="${key}" aria-expanded="${open}" aria-label="Apri la tabella oraria">${open?'▴':'▾'}</button>
+        ${bkBadge(key)}<button type="button" class="dtog" data-toggle="${key}" aria-expanded="${open}" aria-label="Apri la tabella oraria">${open?'▴':'▾'}</button>
       </div>`;
     if (open){
       h += `<div class="allday" data-drop="zone" data-day="${key}">${allDay.map(item).join('')}</div>`;
@@ -3352,7 +3378,7 @@ function renderMonth(){
     const d = addDays(start,i), key = fmt(d);
     const out = d.getMonth() !== cursor.getMonth();
     h += `<div class="mcell ${out?'out':''} ${key===today?'is-today':''}" data-drop="zone" data-day="${key}">
-      <span class="mnum">${d.getDate()}</span>${tasksFor(key).sort(byStart).map(t=>chip(t,'unsched',true)).join('')}</div>`;
+      <span class="mnum">${d.getDate()}</span>${bkBadge(key)}${tasksFor(key).sort(byStart).map(t=>chip(t,'unsched',true)).join('')}</div>`;
   }
   return h + `</div>`;
 }
@@ -4740,6 +4766,27 @@ sb.channel('calendario')
   .on('postgres_changes', {event:'*', schema:'public', table:'calendars'}, async () => { await loadCalendars(); render(); })
   .on('postgres_changes', {event:'*', schema:'public', table:'groups'}, async () => { await loadCalendars(); render(); })
   .subscribe();
+// elenco prenotazioni: con il mouse si apre passandoci sopra, con il tocco si apre e si chiude toccandolo
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  const w = e.target.closest && e.target.closest('.bkwrap'); if (!w) return;
+  placeBkPop(w); w.classList.add('open');
+});
+document.addEventListener('pointerout', e => {
+  if (e.pointerType !== 'mouse') return;
+  const w = e.target.closest && e.target.closest('.bkwrap'); if (w && !w.contains(e.relatedTarget)) w.classList.remove('open');
+});
+document.addEventListener('click', e => {
+  const ic = e.target.closest && e.target.closest('.bkicon');
+  document.querySelectorAll('.bkwrap.pin').forEach(x => { if (!ic || x !== ic.closest('.bkwrap')) x.classList.remove('pin'); });
+  if (!ic) return;
+  const w = ic.closest('.bkwrap'); placeBkPop(w); w.classList.toggle('pin');
+});
+function placeBkPop(w){
+  const r = w.querySelector('.bkicon').getBoundingClientRect(), p = w.querySelector('.bkpop');
+  p.style.left = Math.max(8, Math.min(r.left, innerWidth - 268)) + 'px';
+  p.style.top = (r.bottom + 6) + 'px';
+}
 </script>
 </body>
 </html>
