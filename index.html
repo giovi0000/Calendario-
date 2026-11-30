@@ -2070,7 +2070,7 @@ function freezerHTML(){
     }
   }
   return `<div class="fzwrap">
-    <div class="fzbar"><button type="button" class="btn" data-fzback="1">← Scatole</button>
+    <div class="fzbar"><button type="button" class="btn" data-fzback="1">← Scatole</button><button type="button" class="btn" data-fzshare="1">Condividi</button>
       <input id="fzSearch" placeholder="Cerca in tutte le scatole" value="${esc(fzQuery)}"></div>
     <div id="fzRes">${fzResultsHTML(boxes)}</div>
     ${fzPoolHTML(box)}
@@ -2422,6 +2422,32 @@ async function saveNote(){
   const {error} = await dbOp(curCal, 'tasks', 'update', {id: t.id, data: {note: t.note}});
   if (error){ if (!pinError(error)) flash('Nota non salvata: ' + error.message); loadAll(); }
 }
+// ---- scatole del freezer: copia una scatola in un altro calendario ----
+let shareFzKey = null;
+function openShareBox(){
+  const box = fzBoxes().find(b => b.key === fzBox); if (!box) return;
+  shareFzKey = box.key; sharePid = null;
+  const others = calendars.filter(c => c.id !== curCal);
+  $('shareTitle').textContent = `Condividi “${box.name}”`;
+  $('shareList').innerHTML = others.length
+    ? others.map(c => `<button type="button" class="calbtn" data-share-box-to="${c.id}">${lockLabel(c)}${esc(c.name)}${c.groupId ? ` · ${esc(grpPath(c.groupId))}` : ''}</button>`).join('')
+    : '<div class="empty">Non ci sono altri calendari. Creane uno con “+ Calendario”.</div>';
+  $('shareModal').hidden = false;
+}
+async function copyFzBoxTo(target){
+  const tc = calById(target); if (!tc || !shareFzKey) return;
+  if (tc.protected && !(await guardPin(tc))) return;
+  const src = fzBoxes().find(b => b.key === shareFzKey);
+  shareFzKey = null; closeShare();
+  if (!src) return;
+  const key = 'freezer:' + target + ':' + crypto.randomUUID();
+  const val = JSON.stringify({name: src.name, cells: src.cells, pool: src.pool});
+  appNames[key] = val;
+  const {error} = await sb.from('app_settings').upsert({key, value: val});
+  if (error) flash('Scatola non copiata: ' + error.message);
+  else flash(`Scatola copiata in “${tc.name}”.`);
+}
+
 // ---- protocolli: esporta uno, condividi con un altro calendario ----
 // raccoglie il protocollo e le ricette che usa (anche quelle nei blocchi)
 function protoWithRecipes(pid){
@@ -3890,6 +3916,9 @@ root.addEventListener('click', e => {
   if (pmDel){ protoDelete(pmDel.dataset.pmDel); return; }
   const st = e.target.closest('[data-share-to]');
   if (st){ shareProtoTo(st.dataset.shareTo); return; }
+  const sbx = e.target.closest('[data-share-box-to]');
+  if (sbx){ copyFzBoxTo(sbx.dataset.shareBoxTo); return; }
+  if (e.target.closest('[data-fzshare]')){ openShareBox(); return; }
   if (e.target.id === 'shareModal' || e.target.closest('#shareClose')){ closeShare(); return; }
   if (e.target.closest('#protoExport')){ exportProtos(); return; }
   if (e.target.closest('#protoInstSave')){ saveInst(); return; }
