@@ -3357,7 +3357,7 @@ function chip(t, mode, withRange){
   const r = withRange ? parseSlot(t.slot) : null;
   const rl = r ? `<span class="rng">${HM(r.from)}–${HM(r.to)}</span>` : '';
   const btn = mode === 'del'
-    ? `<button type="button" class="x" data-act="note" aria-label="Note" title="Note">✎</button><button type="button" class="x" data-act="sched" aria-label="Metti nel calendario" title="Metti nel calendario">▤</button><button type="button" class="x" data-act="del" aria-label="Elimina">✕</button>`
+    ? `<button type="button" class="x" data-act="del" aria-label="Elimina" title="Elimina">✕</button>`
     : `<button type="button" class="x" data-act="unsched" aria-label="Togli dal calendario">↩</button>`;
   return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
