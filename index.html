@@ -554,6 +554,9 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 .bkpop ul{margin:4px 0 0;padding-left:0;list-style:none}
 .bkpop li{margin:3px 0}
 .bkdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.csel{outline:3px solid #2f6fd6;outline-offset:-3px}
+.calbar{position:fixed;left:12px;bottom:12px;display:none;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:#222;color:#fff;z-index:60;font-size:13px;flex-wrap:wrap;max-width:calc(100vw - 24px)}
+.calbar select{max-width:200px}
 </style>
 </head>
 <body>
@@ -3176,6 +3179,53 @@ async function removeBooking(id){
 }
 
 
+// ---- selezione multipla nel calendario: le attività selezionate entrano in un gruppo (categoria) e prendono lo stesso colore ----
+let calSel = new Set(), calSelMode = false;
+function calSyncBar(){
+  let bar = document.getElementById('calBar');
+  if (!bar){
+    bar = document.createElement('div'); bar.id = 'calBar'; bar.className = 'calbar'; document.body.appendChild(bar);
+    bar.addEventListener('click', e => {
+      if (e.target.closest('[data-calmode]')){ calSelMode = !calSelMode; }
+      else if (e.target.closest('[data-calclr]')){ calSel.clear(); calSelMode = false; }
+      else return;
+      render();
+    });
+    bar.addEventListener('change', e => {
+      if (e.target.id !== 'calGrp') return;
+      const v = e.target.value;
+      if (v === 'new') calGroupNew();
+      else if (v) calGroupApply(v === 'none' ? null : v);
+    });
+  }
+  if (view !== 'cal' || !curCal){ bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  const opts = categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  bar.innerHTML = `<button type="button" class="btn${calSelMode ? ' big' : ''}" data-calmode="1">☑ ${calSelMode ? 'Selezione: ON' : 'Seleziona'}</button>` +
+    (calSel.size ? `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>` : '');
+}
+// assegna le attività selezionate a una categoria (gruppo): prendono il suo colore
+async function calGroupApply(catId){
+  const ids = [...calSel].filter(id => taskById(id));
+  calSel.clear(); calSelMode = false;
+  ids.forEach(id => { taskById(id).category = catId; });
+  render();
+  const res = await Promise.all(ids.map(id => dbOp(curCal, 'tasks', 'update', {id, data: {category: catId}})));
+  if (res.some(r => r.error)){ flash('Gruppo non salvato, riprova.'); loadAll(); }
+}
+// crea un nuovo gruppo con un colore non ancora usato e ci mette le attività selezionate
+async function calGroupNew(){
+  const name = (prompt('Nome del gruppo:') || '').trim();
+  if (!name || !curCal){ render(); return; }
+  const used = categories.map(c => c.color);
+  const color = CAL_COLS.find(c => !used.includes(c)) || CAL_COLS[categories.length % CAL_COLS.length];
+  const row = {id: crypto.randomUUID(), name, color, position: categories.length + 1, calendar_id: curCal};
+  categories.push(catFromDb(row));
+  const {error} = await dbOp(curCal, 'categories', 'insert', {data: row});
+  if (error){ if (!pinError(error)) flash('Gruppo non salvato, riprova.'); loadAll(); return; }
+  await calGroupApply(row.id);
+}
+
 // ---- categorie (nelle impostazioni) ----
 async function addCategory(name, color){
   name = name.trim(); if (!name || !curCal) return;
@@ -3282,7 +3332,7 @@ function item(t){
   const style = col ? ` style="--c:${col}"` : '';
   const r = parseSlot(t.slot);
   const range = r ? `<span class="rng">${HM(r.from)}–${HM(r.to)}</span>` : '';
-  return `<div class="item ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}"${style} data-task="${t.id}" draggable="true">
+  return `<div class="item ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
     <div class="ibody">${range}<span class="ct">${esc(t.title)}</span></div>
     ${(t.kind && t.kind.startsWith('proto:')) ? `<button type="button" class="x" data-proto-open="${t.id}" aria-label="Apri protocollo" title="Apri protocollo">↗</button>` : ''}</div>`;
@@ -3295,7 +3345,7 @@ function chip(t, mode, withRange){
   const btn = mode === 'del'
     ? `<button type="button" class="x" data-act="note" aria-label="Note" title="Note">✎</button><button type="button" class="x" data-act="sched" aria-label="Metti nel calendario" title="Metti nel calendario">▤</button><button type="button" class="x" data-act="del" aria-label="Elimina">✕</button>`
     : `<button type="button" class="x" data-act="unsched" aria-label="Togli dal calendario">↩</button>`;
-  return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}"${style} data-task="${t.id}" draggable="true">
+  return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
     ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span>${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
 }
@@ -3331,7 +3381,7 @@ function timelineHTML(key, timed){
       const height = Math.max(bottom - top, 24);
       const style = `top:${top}px;height:${height}px;left:calc(var(--gut) + (100% - var(--gut)) * ${lane} / ${n});width:calc((100% - var(--gut)) / ${n} - 4px);` +
                     (col ? `--c:${col}` : '');
-      h += `<div class="block ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}" style="${style}" data-task="${t.id}" draggable="true">
+      h += `<div class="block ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}" style="${style}" data-task="${t.id}" draggable="true">
         <span class="rng">${HM(p.from)}–${HM(p.to)}</span><span class="ct">${esc(t.title)}</span></div>`;
     }
   }
@@ -4012,6 +4062,11 @@ root.addEventListener('click', e => {
   }
   // il clic su un giorno non sposta più l'evento selezionato: lo spostamento si fa trascinando
   const task = e.target.closest('[data-task]');
+  if (task && (calSelMode || e.ctrlKey || e.metaKey || e.shiftKey)){
+    const id = task.dataset.task;
+    if (taskById(id)){ calSel.has(id) ? calSel.delete(id) : calSel.add(id); }
+    render(); return;
+  }
   if (task){ selectTask(task.dataset.task); showEvNote(task.dataset.task); }
 });
 
@@ -4028,6 +4083,7 @@ root.addEventListener('touchend', e => {
   if (Math.abs(dx) > 60){ cursor = addDays(cursor, dx < 0 ? 1 : -1); render(); }
 }, {passive: true});
 window.matchMedia('(max-width:700px)').addEventListener('change', () => render());
+{ const renderBase = render; render = function(){ renderBase(); calSyncBar(); }; }
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render());
 
 root.addEventListener('input', e => {
