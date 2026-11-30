@@ -557,6 +557,9 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 .csel{outline:3px solid #2f6fd6;outline-offset:-3px}
 .calbar{position:fixed;left:12px;bottom:12px;display:none;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:#222;color:#fff;z-index:60;font-size:13px;flex-wrap:wrap;max-width:calc(100vw - 24px)}
 .calbar select{max-width:200px}
+.evbtns{display:inline-flex;gap:1px;margin-left:auto;flex:none;align-items:center}
+.evb{border:none;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;opacity:.7;color:inherit;line-height:1}
+.evb:hover{opacity:1}
 </style>
 </head>
 <body>
@@ -3180,14 +3183,13 @@ async function removeBooking(id){
 
 
 // ---- selezione multipla nel calendario: le attività selezionate entrano in un gruppo (categoria) e prendono lo stesso colore ----
-let calSel = new Set(), calSelMode = false;
+let calSel = new Set();
 function calSyncBar(){
   let bar = document.getElementById('calBar');
   if (!bar){
     bar = document.createElement('div'); bar.id = 'calBar'; bar.className = 'calbar'; document.body.appendChild(bar);
     bar.addEventListener('click', e => {
-      if (e.target.closest('[data-calmode]')){ calSelMode = !calSelMode; }
-      else if (e.target.closest('[data-calclr]')){ calSel.clear(); calSelMode = false; }
+      if (e.target.closest('[data-calclr]')){ calSel.clear(); }
       else return;
       render();
     });
@@ -3198,16 +3200,15 @@ function calSyncBar(){
       else if (v) calGroupApply(v === 'none' ? null : v);
     });
   }
-  if (view !== 'cal' || !curCal){ bar.style.display = 'none'; return; }
+  if (view !== 'cal' || !curCal || !calSel.size){ bar.style.display = 'none'; return; }
   bar.style.display = 'flex';
   const opts = categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  bar.innerHTML = `<button type="button" class="btn${calSelMode ? ' big' : ''}" data-calmode="1">☑ ${calSelMode ? 'Selezione: ON' : 'Seleziona'}</button>` +
-    (calSel.size ? `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>` : '');
+  bar.innerHTML = `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>`;
 }
 // assegna le attività selezionate a una categoria (gruppo): prendono il suo colore
 async function calGroupApply(catId){
   const ids = [...calSel].filter(id => taskById(id));
-  calSel.clear(); calSelMode = false;
+  calSel.clear();
   ids.forEach(id => { taskById(id).category = catId; });
   render();
   const res = await Promise.all(ids.map(id => dbOp(curCal, 'tasks', 'update', {id, data: {category: catId}})));
@@ -3327,6 +3328,10 @@ function bkBadge(key){
 const byStart = (a,b) => (parseSlot(a.slot)?.from ?? 0) - (parseSlot(b.slot)?.from ?? 0);
 const byTime = (a,b) => (a.done?1:0)-(b.done?1:0) || (a.createdAt||0)-(b.createdAt||0);
 
+// pulsanti piccoli su ogni attività: 📝 apre la nota, ✏ apre la modifica sotto
+function evBtns(t){
+  return `<span class="evbtns"><button type="button" class="evb" data-ev="note" title="Note" aria-label="Note">📝</button><button type="button" class="evb" data-ev="edit" title="Modifica" aria-label="Modifica">✏</button></span>`;
+}
 function item(t){
   const col = colorOf(t);
   const style = col ? ` style="--c:${col}"` : '';
@@ -3335,7 +3340,7 @@ function item(t){
   return `<div class="item ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
     <div class="ibody">${range}<span class="ct">${esc(t.title)}</span></div>
-    ${(t.kind && t.kind.startsWith('proto:')) ? `<button type="button" class="x" data-proto-open="${t.id}" aria-label="Apri protocollo" title="Apri protocollo">↗</button>` : ''}</div>`;
+    ${evBtns(t)}${(t.kind && t.kind.startsWith('proto:')) ? `<button type="button" class="x" data-proto-open="${t.id}" aria-label="Apri protocollo" title="Apri protocollo">↗</button>` : ''}</div>`;
 }
 function chip(t, mode, withRange){
   const col = colorOf(t);
@@ -3347,7 +3352,7 @@ function chip(t, mode, withRange){
     : `<button type="button" class="x" data-act="unsched" aria-label="Togli dal calendario">↩</button>`;
   return `<div class="chip ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}"${style} data-task="${t.id}" draggable="true">
     <button type="button" class="ck" data-act="done" aria-label="Segna come fatta">${t.done?'✓':''}</button>
-    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span>${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
+    ${rl}<span class="ct" title="${esc(t.title)}">${esc(t.title)}</span>${evBtns(t)}${t.note && mode === 'del' ? `<span class="note" style="font-size:11px;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Note: ${esc(t.note)}</span>` : ''}${btn}</div>`;
 }
 function assignLanes(list){
   const ends = [];
@@ -3382,7 +3387,7 @@ function timelineHTML(key, timed){
       const style = `top:${top}px;height:${height}px;left:calc(var(--gut) + (100% - var(--gut)) * ${lane} / ${n});width:calc((100% - var(--gut)) / ${n} - 4px);` +
                     (col ? `--c:${col}` : '');
       h += `<div class="block ${col?'cat':''} ${t.kind==='booking'?'bk':''} ${t.done?'done':''} ${selectedId===t.id?'sel':''}${calSel.has(t.id)?' csel':''}" style="${style}" data-task="${t.id}" draggable="true">
-        <span class="rng">${HM(p.from)}–${HM(p.to)}</span><span class="ct">${esc(t.title)}</span></div>`;
+        <span class="rng">${HM(p.from)}–${HM(p.to)}</span><span class="ct">${esc(t.title)}</span>${evBtns(t)}</div>`;
     }
   }
   return h + `</div>`;
@@ -4049,6 +4054,12 @@ root.addEventListener('click', e => {
     expandedDays.has(key) ? expandedDays.delete(key) : expandedDays.add(key);
     render(); return;
   }
+  const evb = e.target.closest('[data-ev]');
+  if (evb){
+    const id = evb.closest('[data-task]')?.dataset.task; if (!id) return;
+    if (evb.dataset.ev === 'note') showEvNote(id); else selectTask(id);
+    return;
+  }
   const act = e.target.closest('[data-act]');
   if (act){
     const id = act.closest('[data-task]').dataset.task;
@@ -4062,12 +4073,12 @@ root.addEventListener('click', e => {
   }
   // il clic su un giorno non sposta più l'evento selezionato: lo spostamento si fa trascinando
   const task = e.target.closest('[data-task]');
-  if (task && (calSelMode || e.ctrlKey || e.metaKey || e.shiftKey)){
+  if (task && (e.ctrlKey || e.metaKey || e.shiftKey)){
     const id = task.dataset.task;
     if (taskById(id)){ calSel.has(id) ? calSel.delete(id) : calSel.add(id); }
     render(); return;
   }
-  if (task){ selectTask(task.dataset.task); showEvNote(task.dataset.task); }
+
 });
 
 // swipe orizzontale su telefono: giorno precedente o successivo (non sulle attività né sulla tabella oraria)
