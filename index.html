@@ -2422,6 +2422,37 @@ async function saveNote(){
   const {error} = await dbOp(curCal, 'tasks', 'update', {id: t.id, data: {note: t.note}});
   if (error){ if (!pinError(error)) flash('Nota non salvata: ' + error.message); loadAll(); }
 }
+// ---- invio della settimana: copia gli eventi della settimana in un altro calendario ----
+let sendWeekDays = null;
+const dkey = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function openSendWeek(){
+  const start = mondayOf(cursor);
+  sendWeekDays = [...Array(7)].map((_, i) => dkey(addDays(start, i)));
+  const n = tasks.filter(t => sendWeekDays.includes(t.day) && t.kind !== 'booking').length;
+  const others = calendars.filter(c => c.id !== curCal);
+  $('shareTitle').textContent = `Invia la settimana (${n} attività)`;
+  $('shareList').innerHTML = others.length
+    ? others.map(c => `<button type="button" class="calbtn" data-send-week-to="${c.id}">${lockLabel(c)}${esc(c.name)}${c.groupId ? ` · ${esc(grpPath(c.groupId))}` : ''}</button>`).join('')
+    : '<div class="empty">Non ci sono altri calendari. Creane uno con “+ Calendario”.</div>';
+  $('shareModal').hidden = false;
+}
+async function sendWeekTo(target){
+  const tc = calById(target); if (!tc || !sendWeekDays) return;
+  if (tc.protected && !(await guardPin(tc))) return;
+  const days = sendWeekDays; sendWeekDays = null;
+  const list = tasks.filter(t => days.includes(t.day) && t.kind !== 'booking');
+  closeShare();
+  if (!list.length){ flash('Nessuna attività in questa settimana.'); return; }
+  const now = Date.now();
+  // le attività copiate non tengono la categoria, il protocollo o la prenotazione: sono solo eventi
+  const rows = list.map((t, k) => ({id: crypto.randomUUID(), title: t.title, day: t.day, slot: t.slot || null, done: !!t.done,
+    category: null, kind: null, note: t.note || null, created_at: now + k, calendar_id: target}));
+  const results = await Promise.all(rows.map(r => dbOp(target, 'tasks', 'insert', {data: r})));
+  const err = results.find(r => r.error);
+  if (err) flash('Invio non riuscito: ' + err.error.message);
+  else flash(`Settimana inviata a “${tc.name}”: ${rows.length} attività.`);
+}
+
 // ---- scatole del freezer: copia una scatola in un altro calendario ----
 let shareFzKey = null;
 function openShareBox(){
@@ -2975,11 +3006,21 @@ async function loadAll(){
 const catById = id => categories.find(c => c.id === id);
 const CAL_COLS = ['#e07a1f','#2f6fd6','#2e9d5b','#8a4fd6','#c62828','#00897b','#d9557f','#f2b705','#6d4c41','#3949ab'];
 // ogni attività senza categoria prende un colore diverso dalle altre, in ordine di inserimento
+// colore stabile: parte da un colore legato all'id dell'attività; nello stesso giorno due attività non hanno lo stesso colore
+function calHash(s){ let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function calColor(t){
   const c = t.category ? catById(t.category) : null; if (c) return c.color;
-  const list = tasks.filter(x => x.day && x.kind !== 'booking' && !x.category).sort((a,b) => (a.createdAt||0)-(b.createdAt||0));
-  const i = list.findIndex(x => x.id === t.id);
-  return CAL_COLS[(i < 0 ? list.length : i) % CAL_COLS.length];
+  if (!t.day) return CAL_COLS[calHash(t.id) % CAL_COLS.length];
+  const same = tasks.filter(x => x.day === t.day && x.kind !== 'booking').sort((p, q) => (p.createdAt||0)-(q.createdAt||0));
+  const used = new Set();
+  for (const x of same){
+    if (x.category){ const cc = catById(x.category); if (cc) used.add(cc.color); continue; }
+    let i = calHash(x.id) % CAL_COLS.length, g = 0;
+    while (used.has(CAL_COLS[i]) && g++ < CAL_COLS.length) i = (i + 1) % CAL_COLS.length;
+    if (x.id === t.id) return CAL_COLS[i];
+    used.add(CAL_COLS[i]);
+  }
+  return CAL_COLS[calHash(t.id) % CAL_COLS.length];
 }
 // le prenotazioni seguono il colore del protocollo a cui sono collegate
 const colorOf = t => {
@@ -3538,7 +3579,7 @@ function calShellHTML(){
       <div class="viewgrp">
         <button type="button" class="btn" id="today">Oggi</button>
         <button type="button" class="btn" id="vw" aria-pressed="true">Settimana</button>
-        <button type="button" class="btn" id="phoneAll" hidden>7 giorni</button>
+        <button type="button" class="btn" id="phoneAll" hidden>7 giorni</button><button type="button" class="btn" id="sendWeek" hidden>Invia settimana</button>
         <button type="button" class="btn" id="vm" aria-pressed="false">Mese</button>
       </div>
     </div>
@@ -3660,6 +3701,7 @@ function renderCalParts(){
   $('vw').setAttribute('aria-pressed', weekView==='week');
   $('vm').setAttribute('aria-pressed', weekView==='month');
   $('phoneAll').hidden = !(isPhone() && weekView === 'week');
+  $('sendWeek').hidden = weekView !== 'week';
   $('phoneAll').textContent = phoneAll ? '1 giorno' : '7 giorni';
   $('cal').classList.toggle('wide', isPhone() && phoneAll && weekView === 'week');
   $('cal').innerHTML = weekView === 'week' ? renderWeek() : renderMonth();
@@ -3919,6 +3961,9 @@ root.addEventListener('click', e => {
   const sbx = e.target.closest('[data-share-box-to]');
   if (sbx){ copyFzBoxTo(sbx.dataset.shareBoxTo); return; }
   if (e.target.closest('[data-fzshare]')){ openShareBox(); return; }
+  const swt = e.target.closest('[data-send-week-to]');
+  if (swt){ sendWeekTo(swt.dataset.sendWeekTo); return; }
+  if (e.target.closest('#sendWeek')){ openSendWeek(); return; }
   if (e.target.id === 'shareModal' || e.target.closest('#shareClose')){ closeShare(); return; }
   if (e.target.closest('#protoExport')){ exportProtos(); return; }
   if (e.target.closest('#protoInstSave')){ saveInst(); return; }
