@@ -2422,37 +2422,6 @@ async function saveNote(){
   const {error} = await dbOp(curCal, 'tasks', 'update', {id: t.id, data: {note: t.note}});
   if (error){ if (!pinError(error)) flash('Nota non salvata: ' + error.message); loadAll(); }
 }
-// ---- invio della settimana: copia gli eventi della settimana in un altro calendario ----
-let sendWeekDays = null;
-const dkey = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-function openSendWeek(){
-  const start = mondayOf(cursor);
-  sendWeekDays = [...Array(7)].map((_, i) => dkey(addDays(start, i)));
-  const n = tasks.filter(t => sendWeekDays.includes(t.day) && t.kind !== 'booking').length;
-  const others = calendars.filter(c => c.id !== curCal);
-  $('shareTitle').textContent = `Invia la settimana (${n} attività)`;
-  $('shareList').innerHTML = others.length
-    ? others.map(c => `<button type="button" class="calbtn" data-send-week-to="${c.id}">${lockLabel(c)}${esc(c.name)}${c.groupId ? ` · ${esc(grpPath(c.groupId))}` : ''}</button>`).join('')
-    : '<div class="empty">Non ci sono altri calendari. Creane uno con “+ Calendario”.</div>';
-  $('shareModal').hidden = false;
-}
-async function sendWeekTo(target){
-  const tc = calById(target); if (!tc || !sendWeekDays) return;
-  if (tc.protected && !(await guardPin(tc))) return;
-  const days = sendWeekDays; sendWeekDays = null;
-  const list = tasks.filter(t => days.includes(t.day) && t.kind !== 'booking');
-  closeShare();
-  if (!list.length){ flash('Nessuna attività in questa settimana.'); return; }
-  const now = Date.now();
-  // le attività copiate non tengono la categoria, il protocollo o la prenotazione: sono solo eventi
-  const rows = list.map((t, k) => ({id: crypto.randomUUID(), title: t.title, day: t.day, slot: t.slot || null, done: !!t.done,
-    category: null, kind: null, note: t.note || null, created_at: now + k, calendar_id: target}));
-  const results = await Promise.all(rows.map(r => dbOp(target, 'tasks', 'insert', {data: r})));
-  const err = results.find(r => r.error);
-  if (err) flash('Invio non riuscito: ' + err.error.message);
-  else flash(`Settimana inviata a “${tc.name}”: ${rows.length} attività.`);
-}
-
 // ---- scatole del freezer: copia una scatola in un altro calendario ----
 let shareFzKey = null;
 function openShareBox(){
@@ -3579,7 +3548,7 @@ function calShellHTML(){
       <div class="viewgrp">
         <button type="button" class="btn" id="today">Oggi</button>
         <button type="button" class="btn" id="vw" aria-pressed="true">Settimana</button>
-        <button type="button" class="btn" id="phoneAll" hidden>7 giorni</button><button type="button" class="btn" id="sendWeek" hidden>Invia settimana</button>
+        <button type="button" class="btn" id="phoneAll" hidden>7 giorni</button>
         <button type="button" class="btn" id="vm" aria-pressed="false">Mese</button>
       </div>
     </div>
@@ -3701,7 +3670,6 @@ function renderCalParts(){
   $('vw').setAttribute('aria-pressed', weekView==='week');
   $('vm').setAttribute('aria-pressed', weekView==='month');
   $('phoneAll').hidden = !(isPhone() && weekView === 'week');
-  $('sendWeek').hidden = weekView !== 'week';
   $('phoneAll').textContent = phoneAll ? '1 giorno' : '7 giorni';
   $('cal').classList.toggle('wide', isPhone() && phoneAll && weekView === 'week');
   $('cal').innerHTML = weekView === 'week' ? renderWeek() : renderMonth();
@@ -3961,9 +3929,6 @@ root.addEventListener('click', e => {
   const sbx = e.target.closest('[data-share-box-to]');
   if (sbx){ copyFzBoxTo(sbx.dataset.shareBoxTo); return; }
   if (e.target.closest('[data-fzshare]')){ openShareBox(); return; }
-  const swt = e.target.closest('[data-send-week-to]');
-  if (swt){ sendWeekTo(swt.dataset.sendWeekTo); return; }
-  if (e.target.closest('#sendWeek')){ openSendWeek(); return; }
   if (e.target.id === 'shareModal' || e.target.closest('#shareClose')){ closeShare(); return; }
   if (e.target.closest('#protoExport')){ exportProtos(); return; }
   if (e.target.closest('#protoInstSave')){ saveInst(); return; }
