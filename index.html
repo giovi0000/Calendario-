@@ -557,6 +557,10 @@ html[data-style="win95"] ::selection{background:#000080;color:#ffffff}
 .csel{outline:3px solid #2f6fd6;outline-offset:-3px}
 .calbar{position:fixed;left:12px;bottom:12px;display:none;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:#222;color:#fff;z-index:60;font-size:13px;flex-wrap:wrap;max-width:calc(100vw - 24px)}
 .calbar select{max-width:200px}
+.chained{position:relative;outline:2px dashed var(--ch);outline-offset:1px}
+.chained.chainlock{outline-style:solid}
+.chained::after{content:'🔗';position:absolute;top:-8px;right:-6px;font-size:10px;line-height:14px;background:var(--ch);color:#fff;border-radius:8px;padding:0 4px;z-index:2;pointer-events:none}
+.chained.chainlock::after{content:'🔒'}
 </style>
 </head>
 <body>
@@ -778,6 +782,23 @@ const toMin = v => { const [h,m] = v.split(':').map(Number); return h*60 + m; };
 const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const addDays = (d,n) => new Date(d.getFullYear(), d.getMonth(), d.getDate()+n);
 const mondayOf = d => addDays(d, -((d.getDay()+6)%7));
+// ---- giorni lavorativi (lun–ven): sabato e domenica non contano per le prenotazioni né per gli spostamenti ----
+const isWeekend = d => d.getDay() === 0 || d.getDay() === 6;
+const dayNum = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+// numero progressivo del giorno lavorativo: sabato e domenica hanno quello del venerdì precedente
+const wdOrd = d => { const n = dayNum(d); const mi = ((n + 3) % 7 + 7) % 7; return 5 * Math.floor((n + 3) / 7) + Math.min(mi, 4); };
+function dateFromOrd(k){
+  const w = Math.floor(k / 5), r = k - 5 * w;
+  const u = new Date((7 * w - 3 + r) * 86400000);
+  return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
+}
+// aggiunge n giorni lavorativi (n negativo = indietro); il fine settimana non viene contato
+function addWorkdays(d, n){
+  n = +n || 0;
+  if (!n) return d;
+  const base = (n < 0 && isWeekend(d)) ? wdOrd(d) + 1 : wdOrd(d);
+  return dateFromOrd(base + n);
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const slug = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const todayKey = () => fmt(new Date());
@@ -2124,9 +2145,34 @@ async function loadCalendars(){
 }
 
 // ---- accesso ai dati: calendari protetti tramite funzioni con PIN, gli altri in modo diretto ----
+// PIN cambiato: chiede il nuovo PIN, lo verifica e ripete l'operazione (una sola richiesta alla volta)
+let pinRetry = null;
+function askNewPin(cal){
+  if (!pinRetry){
+    pinRetry = (async () => {
+      const c = calById(cal) || {name: ''};
+      for (let i = 0; i < 3; i++){
+        const v = prompt(`Il PIN del calendario “${c.name}” è cambiato. Inserisci il nuovo PIN:`);
+        if (v === null) return false;
+        const {data} = await sb.rpc('protected_check', {p_pin: v.trim(), p_cal: cal});
+        if (data){ setPin(cal, v.trim()); return true; }
+        flash('PIN errato, riprova.');
+      }
+      return false;
+    })().finally(() => { pinRetry = null; });
+  }
+  return pinRetry;
+}
+async function protOp(cal, args){
+  let r = await sb.rpc('protected_op', {p_pin: pinFor(cal), p_cal: cal, ...args});
+  if (r.error && /PIN/i.test(r.error.message || '') && await askNewPin(cal)){
+    r = await sb.rpc('protected_op', {p_pin: pinFor(cal), p_cal: cal, ...args});
+  }
+  return r;
+}
 async function dbSelect(table, cal){
   if (isProt(cal)){
-    const {data, error} = await sb.rpc('protected_op', {p_pin: pinFor(cal), p_cal: cal, p_op:'select', p_table: table});
+    const {data, error} = await protOp(cal, {p_op:'select', p_table: table});
     return {data: error ? null : data, error};
   }
   let q = sb.from(table).select('*').eq('calendar_id', cal);
@@ -2136,7 +2182,7 @@ async function dbSelect(table, cal){
 }
 function dbOp(cal, table, op, {id, data} = {}){
   if (isProt(cal)){
-    return sb.rpc('protected_op', {p_pin: pinFor(cal), p_cal: cal, p_op: op, p_table: table, p_id: id || null, p_data: data || null});
+    return protOp(cal, {p_op: op, p_table: table, p_id: id || null, p_data: data || null});
   }
   if (op === 'insert') return sb.from(table).insert(data);
   if (op === 'update') return sb.from(table).update(data).eq('id', id);
@@ -2149,7 +2195,7 @@ function dbOp(cal, table, op, {id, data} = {}){
 }
 function pinError(error){
   if (error && /PIN/i.test(error.message || '')){
-    flash('PIN non più valido: premi Esci e riapri il calendario.');
+    flash('PIN non valido: controlla la password del calendario.');
     return true;
   }
   return false;
@@ -2422,6 +2468,70 @@ async function saveNote(){
   const {error} = await dbOp(curCal, 'tasks', 'update', {id: t.id, data: {note: t.note}});
   if (error){ if (!pinError(error)) flash('Nota non salvata: ' + error.message); loadAll(); }
 }
+// ---- serie di attività collegate (si spostano insieme se bloccate) ----
+const ymdOf = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const ymdDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+function chainsGet(){ try { return JSON.parse(appNames['chains:' + curCal] || '[]') || []; } catch(_) { return []; } }
+async function chainsSet(list){
+  const key = 'chains:' + curCal, val = JSON.stringify(list);
+  appNames[key] = val; render();
+  const {error} = await sb.from('app_settings').upsert({key, value: val});
+  if (error) flash('Collegamenti non salvati.');
+}
+function chainOf(id){ return chainsGet().find(c => c.ids.includes(id)) || null; }
+function followChain(id, patch, t){
+  const ch = chainOf(id); if (!ch || !ch.locked) return;
+  const oldR = parseSlot(t.slot), newR = ('slot' in patch) ? parseSlot(patch.slot) : null;
+  const dMin = (oldR && newR) ? newR.from - oldR.from : 0;
+  const dDays = ('day' in patch && patch.day && t.day) ? wdOrd(ymdDate(patch.day)) - wdOrd(ymdDate(t.day)) : 0;
+  ch.ids.filter(x => x !== id).forEach(mid => {
+    const m = taskById(mid); if (!m) return;
+    const p2 = {};
+    if ('day' in patch){
+      if (patch.day === null){ if (m.day){ p2.day = null; p2.slot = null; } }
+      else if (m.day && dDays) p2.day = ymdOf(addWorkdays(ymdDate(m.day), dDays));
+    }
+    if ('slot' in patch && patch.slot && m.slot && dMin){
+      const r = parseSlot(m.slot); if (r) p2.slot = encRange(r.from + dMin, r.to + dMin);
+    }
+    if (Object.keys(p2).length) saveChange(mid, p2, false);
+  });
+}
+function chainLink(ids){
+  const sorted = ids.map(taskById).filter(Boolean)
+    .sort((a, b) => (a.day || '').localeCompare(b.day || '') || ((parseSlot(a.slot)?.from ?? 9999) - (parseSlot(b.slot)?.from ?? 9999)))
+    .map(t => t.id);
+  const list = chainsGet().map(c => ({...c, ids: c.ids.filter(i => !sorted.includes(i))})).filter(c => c.ids.length > 1);
+  list.push({id: crypto.randomUUID(), ids: sorted, locked: true});
+  calSel.clear();
+  chainsSet(list);
+}
+function chainAction(kind){
+  const ids = [...calSel].filter(id => taskById(id));
+  if (kind === 'link'){ if (ids.length >= 2) chainLink(ids); return; }
+  if (kind === 'unlink'){
+    calSel.clear();
+    chainsSet(chainsGet().map(c => ({...c, ids: c.ids.filter(i => !ids.includes(i))})).filter(c => c.ids.length > 1));
+    return;
+  }
+  if (kind === 'lock'){
+    const touch = chainsGet().filter(c => c.ids.some(i => ids.includes(i)));
+    const want = !touch.some(c => c.locked);
+    calSel.clear();
+    chainsSet(chainsGet().map(c => touch.some(x => x.id === c.id) ? {...c, locked: want} : c));
+  }
+}
+// evidenzia le attività collegate: contorno del colore della serie, tratteggiato se sbloccata, icona 🔗 o 🔒
+function markChains(){
+  const list = chainsGet();
+  document.querySelectorAll('.item[data-task],.block[data-task],.chip[data-task]').forEach(el => {
+    el.classList.remove('chained', 'chainlock'); el.style.removeProperty('--ch');
+    const c = list.find(x => x.ids.includes(el.dataset.task)); if (!c) return;
+    el.classList.add('chained'); if (c.locked) el.classList.add('chainlock');
+    el.style.setProperty('--ch', CAL_COLS[calHash(c.id) % CAL_COLS.length]);
+  });
+}
+
 // ---- scatole del freezer: copia una scatola in un altro calendario ----
 let shareFzKey = null;
 function openShareBox(){
@@ -2792,7 +2902,7 @@ async function savePlaceProto(){
                  category: null, kind: null, created_at: now, calendar_id: curCal}];
   rc.tools.filter(tl => tl.name).forEach((tl, k) => rows.push({
     id: crypto.randomUUID(), title: `Prenotare: ${tl.name} per ${longDay(day)}`,
-    day: tl.lead !== undefined ? fmt(addDays(new Date(day + 'T00:00'), -(+tl.lead || 0))) : (tl.day || day),
+    day: tl.lead !== undefined ? fmt(addWorkdays(new Date(day + 'T00:00'), -(+tl.lead || 0))) : (tl.day || day),
     slot: null, done: false,
     category: null, kind: 'booking', created_at: now + k + 1, calendar_id: curCal
   }));
@@ -2998,8 +3108,10 @@ const colorOf = t => {
 };
 const taskById = id => tasks.find(x => x.id === id);
 
-async function saveChange(id, patch){
+async function saveChange(id, patch, follow = true){
   const t = taskById(id); if (!t) return;
+  // serie bloccata: lo spostamento si ripete su tutte le attività della serie, con lo stesso scarto di giorni e ore
+  if (follow && ('day' in patch || 'slot' in patch)) followChain(id, patch, t);
   const isProto = !!(t.kind && t.kind.startsWith('proto:'));
   const oldDay = t.day;
   // le prenotazioni collegate a un protocollo seguono i suoi spostamenti
@@ -3017,10 +3129,10 @@ async function saveChange(id, patch){
     await Promise.all(linked.map(r => dbOp(curCal, 'tasks', 'delete', {id: r.id})));
   } else if (oldDay){
     // protocollo spostato: le prenotazioni si spostano della stessa distanza
-    const delta = Math.round((new Date(patch.day + 'T00:00') - new Date(oldDay + 'T00:00')) / 86400000);
+    const delta = wdOrd(new Date(patch.day + 'T00:00')) - wdOrd(new Date(oldDay + 'T00:00'));
     const newDate = longDay(patch.day);
     linked.forEach(r => {
-      r.day = fmt(addDays(new Date(r.day + 'T00:00'), delta));
+      r.day = fmt(addWorkdays(new Date(r.day + 'T00:00'), delta));
       // il titolo riporta il giorno del protocollo: "Prenotare: X per <giorno>"
       const i = r.title.lastIndexOf(' per ');
       if (i > 0) r.title = r.title.slice(0, i) + ' per ' + newDate;
@@ -3075,7 +3187,7 @@ async function addToolReminders(protoId, day, taskId){
   const now = Date.now();
   const rows = rc.tools.filter(tl => tl.name).map((tl, k) => ({
     id: crypto.randomUUID(), title: `Prenotare: ${tl.name} per ${longDay(day)}`,
-    day: fmt(addDays(new Date(day + 'T00:00'), -(+tl.lead || 0))),
+    day: fmt(addWorkdays(new Date(day + 'T00:00'), -(+tl.lead || 0))),
     slot: null, done: false, category: null, kind: 'booking', created_at: now + k + 1, calendar_id: curCal
   }));
   rows.forEach(r => { r.link = taskId; });
@@ -3222,6 +3334,8 @@ function calSyncBar(){
   if (!bar){
     bar = document.createElement('div'); bar.id = 'calBar'; bar.className = 'calbar'; document.body.appendChild(bar);
     bar.addEventListener('click', e => {
+      const cb = e.target.closest('[data-chain]');
+      if (cb){ chainAction(cb.dataset.chain); return; }
       if (e.target.closest('[data-calclr]')){ calSel.clear(); }
       else return;
       render();
@@ -3236,7 +3350,11 @@ function calSyncBar(){
   if (view !== 'cal' || !curCal || !calSel.size){ bar.style.display = 'none'; return; }
   bar.style.display = 'flex';
   const opts = categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  bar.innerHTML = `<span>${calSel.size} selezionate</span><select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>`;
+  const selIds = [...calSel];
+  const touch = chainsGet().filter(c => c.ids.some(i => selIds.includes(i)));
+  const chainBtns = `<button type="button" class="btn" data-chain="link"${selIds.length < 2 ? ' disabled' : ''}>🔗 Collega</button>` +
+    (touch.length ? `<button type="button" class="btn" data-chain="unlink">Scollega</button><button type="button" class="btn" data-chain="lock">${touch.some(c => c.locked) ? '🔓 Sblocca' : '🔒 Blocca'}</button>` : '');
+  bar.innerHTML = `<span>${calSel.size} selezionate</span>${chainBtns}<select id="calGrp"><option value="">Metti in gruppo…</option>${opts}<option value="none">Nessun gruppo</option><option value="new">+ Nuovo gruppo…</option></select><button type="button" class="btn" data-calclr="1">Deseleziona</button>`;
 }
 // assegna le attività selezionate a una categoria (gruppo): prendono il suo colore
 async function calGroupApply(catId){
@@ -3429,7 +3547,7 @@ function renderWeek(){
   const days = oneDay ? [cursor] : [...Array(7)].map((_,i) => addDays(start,i));
   const wide = isPhone() && phoneAll;
   const today = todayKey();
-  const cols = days.map(d => expandedDays.has(fmt(d)) ? 'minmax(0,2.6fr)' : 'minmax(0,1fr)').join(' ');
+  const cols = days.map(d => expandedDays.has(fmt(d)) ? 'minmax(0,2.6fr)' : (isWeekend(d) && !oneDay ? 'minmax(0,0.45fr)' : 'minmax(0,1fr)')).join(' ');
   let h = `<div class="week" style="grid-template-columns:${cols};min-width:${wide ? '940px' : '0'}">`;
   days.forEach(d => {
     const key = fmt(d);
@@ -4120,7 +4238,7 @@ root.addEventListener('touchend', e => {
   if (Math.abs(dx) > 60){ cursor = addDays(cursor, dx < 0 ? 1 : -1); render(); }
 }, {passive: true});
 window.matchMedia('(max-width:700px)').addEventListener('change', () => render());
-{ const renderBase = render; render = function(){ renderBase(); calSyncBar(); }; }
+{ const renderBase = render; render = function(){ renderBase(); calSyncBar(); markChains(); }; }
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render());
 
 root.addEventListener('input', e => {
